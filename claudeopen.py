@@ -11,7 +11,7 @@ import shlex
 import sys
 from pathlib import Path
 
-from open_harness_common import openrouter_target, resolve_harness_model, run_interactive, strip_v1
+from open_harness_common import format_profiles, openrouter_target, resolve_harness_model, run_interactive, strip_v1
 
 
 def _with_psycho_permissions(passthrough: list[str]) -> list[str]:
@@ -48,6 +48,13 @@ def main() -> int:
         help="Model ID to launch. Use a full OpenRouter model ID for OpenRouter cloud.",
     )
     parser.add_argument(
+        "--profile",
+        default="",
+        metavar="NAME",
+        help="Model profile from profiles.json (kimi, flash, m4, glm, qwen, free). --model wins over it.",
+    )
+    parser.add_argument("--list-profiles", action="store_true", help="Print the model profiles and exit.")
+    parser.add_argument(
         "--psycho",
         action="store_true",
         help="Shortcut for --permission-mode bypassPermissions --dangerously-skip-permissions.",
@@ -55,9 +62,13 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true", help="Print resolved target and command without launching.")
     args, passthrough = parser.parse_known_args()
 
+    if args.list_profiles:
+        print(format_profiles())
+        return 0
+
     try:
         target = openrouter_target()
-        model = resolve_harness_model(args.model, target=target)
+        model = resolve_harness_model(args.model, target=target, profile=args.profile)
     except Exception as exc:
         print(f"[claude-os] {exc}", file=sys.stderr)
         return 1

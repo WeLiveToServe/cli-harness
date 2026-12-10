@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -8,14 +9,14 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-DEFAULT_OPENROUTER_MODEL = "openai/gpt-oss-120b:free"
-DEFAULT_OPENROUTER_MODELS = (
-    "openai/gpt-oss-120b:free",
-    "qwen/qwen3.6-plus",
-    "openrouter/auto",
-)
+# Last-resort fallback when profiles.json is missing or unreadable.
+DEFAULT_OPENROUTER_MODEL = "deepseek/deepseek-v4.1-flash"
 _DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 _LOCAL_ENV_FILE = Path(__file__).resolve().parent / ".env"
+_DEFAULT_PROFILES_FILE = Path(__file__).resolve().parent / "profiles.json"
+
+HARNESS_PROFILES_FILE = "HARNESS_PROFILES_FILE"
+HARNESS_PROFILE = "HARNESS_PROFILE"
 
 HARNESS_OPENROUTER_API_KEY = "HARNESS_OPENROUTER_API_KEY"
 HARNESS_OPENROUTER_BASE_URL = "HARNESS_OPENROUTER_BASE_URL"
@@ -36,6 +37,79 @@ HARNESS_GEMINI_MODEL = "HARNESS_GEMINI_MODEL"
 GEMINI_API_KEY = "GEMINI_API_KEY"
 GEMINI_BASE_URL = "GEMINI_BASE_URL"
 GEMINI_MODEL = "GEMINI_MODEL"
+
+
+@dataclass(frozen=True)
+class Profile:
+    name: str
+    openrouter: str
+    opencode_go: str = ""
+    note: str = ""
+
+
+def _profiles_path() -> Path:
+    override = os.environ.get(HARNESS_PROFILES_FILE, "").strip()
+    return Path(override) if override else _DEFAULT_PROFILES_FILE
+
+
+def load_profiles() -> tuple[str, dict[str, Profile]]:
+    """Return (default_profile_name, profiles). Missing or broken file -> ("", {})."""
+    path = _profiles_path()
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "", {}
+    raw_profiles = payload.get("profiles") if isinstance(payload, dict) else None
+    if not isinstance(raw_profiles, dict):
+        return "", {}
+    profiles: dict[str, Profile] = {}
+    for name, item in raw_profiles.items():
+        if not isinstance(item, dict):
+            continue
+        openrouter = str(item.get("openrouter", "")).strip()
+        if not openrouter:
+            continue
+        profiles[name] = Profile(
+            name=name,
+            openrouter=openrouter,
+            opencode_go=str(item.get("opencode_go", "")).strip(),
+            note=str(item.get("note", "")).strip(),
+        )
+    default = str(payload.get("default", "")).strip()
+    if default not in profiles:
+        default = ""
+    return default, profiles
+
+
+def get_profile(name: str) -> Profile:
+    _, profiles = load_profiles()
+    if name not in profiles:
+        known = ", ".join(sorted(profiles)) or "none (profiles.json missing?)"
+        raise RuntimeError(f"Unknown profile '{name}'. Known profiles: {known}.")
+    return profiles[name]
+
+
+def default_profile() -> Profile | None:
+    default, profiles = load_profiles()
+    return profiles.get(default) if default else None
+
+
+def selected_profile_name(cli_profile: str = "") -> str:
+    """--profile wins, then HARNESS_PROFILE, else empty (meaning: use env model or the default profile)."""
+    return cli_profile.strip() or os.environ.get(HARNESS_PROFILE, "").strip()
+
+
+def format_profiles() -> str:
+    default, profiles = load_profiles()
+    if not profiles:
+        return "No profiles found. Expected " + str(_profiles_path())
+    lines = []
+    for name, prof in profiles.items():
+        marker = "*" if name == default else " "
+        go = prof.opencode_go or "-"
+        lines.append(f"{marker} {name:<6} openrouter={prof.openrouter:<32} opencode_go={go:<22} {prof.note}")
+    lines.append("(* = default profile)")
+    return "\n".join(lines)
 
 
 @dataclass
@@ -92,10 +166,16 @@ def _get_openrouter_base_url() -> str:
     return _resolve_env_value(HARNESS_OPENROUTER_BASE_URL, OPENROUTER_BASE_URL, _DEFAULT_BASE_URL)
 
 
+def _fallback_openrouter_model() -> str:
+    prof = default_profile()
+    return prof.openrouter if prof else DEFAULT_OPENROUTER_MODEL
+
+
 def _get_openrouter_model() -> str:
-    raw = _resolve_env_value(HARNESS_OPENROUTER_MODEL, OPENROUTER_MODEL, DEFAULT_OPENROUTER_MODEL)
+    fallback = _fallback_openrouter_model()
+    raw = _resolve_env_value(HARNESS_OPENROUTER_MODEL, OPENROUTER_MODEL, fallback)
     normalized = normalize_harness_model_id(raw)
-    return normalized or DEFAULT_OPENROUTER_MODEL
+    return normalized or fallback
 
 
 def _split_model_list(raw: str) -> list[str]:
@@ -111,7 +191,9 @@ def configured_openrouter_models() -> list[str]:
     raw = _resolve_env_value(HARNESS_OPENROUTER_MODEL_LIST, OPENROUTER_MODEL_LIST)
     models = _split_model_list(raw)
     default_model = _get_openrouter_model()
-    for model in (default_model, *DEFAULT_OPENROUTER_MODELS):
+    _, profiles = load_profiles()
+    profile_models = [p.openrouter for p in profiles.values()]
+    for model in (default_model, *profile_models, "openrouter/auto"):
         if model and model not in models:
             models.append(model)
     return models
@@ -162,8 +244,27 @@ def validate_harness_model_id(model: str, *, base_url: str = "") -> str:
     return normalized
 
 
-def resolve_harness_model(requested_model: str = "", *, target: LaunchTarget | None = None) -> str:
-    raw = requested_model if requested_model.strip() else (target.model if target else _get_openrouter_model())
+def resolve_harness_model(
+    requested_model: str = "",
+    *,
+    target: LaunchTarget | None = None,
+    profile: str = "",
+) -> str:
+    """
+    Model precedence (highest first):
+      1) --model MODEL_ID
+      2) --profile NAME, then HARNESS_PROFILE
+      3) HARNESS_OPENROUTER_MODEL / OPENROUTER_MODEL (process env, then local .env)
+      4) the "default" profile in profiles.json
+    """
+    if requested_model.strip():
+        raw = requested_model
+    else:
+        profile_name = selected_profile_name(profile)
+        if profile_name:
+            raw = get_profile(profile_name).openrouter
+        else:
+            raw = target.model if target else _get_openrouter_model()
     return validate_harness_model_id(raw, base_url=target.base_url if target else "")
 
 

@@ -20,6 +20,7 @@ from pathlib import Path
 from open_harness_common import (
     LaunchTarget,
     configured_openrouter_models,
+    format_profiles,
     openrouter_listing_target,
     openrouter_target,
     resolve_harness_model,
@@ -144,6 +145,13 @@ def main() -> int:
     )
     parser.add_argument("--list-models", action="store_true", help="Print available model IDs, one per line.")
     parser.add_argument(
+        "--profile",
+        default="",
+        metavar="NAME",
+        help="Model profile from profiles.json (kimi, flash, m4, glm, qwen, free). --model wins over it.",
+    )
+    parser.add_argument("--list-profiles", action="store_true", help="Print the model profiles and exit.")
+    parser.add_argument(
         "--psycho",
         action="store_true",
         help="Shortcut for --dangerously-bypass-approvals-and-sandbox.",
@@ -155,6 +163,10 @@ def main() -> int:
     )
     args, passthrough = parser.parse_known_args()
 
+    if args.list_profiles:
+        print(format_profiles())
+        return 0
+
     if args.list_models:
         target = openrouter_listing_target()
         model_ids, source = list_openrouter_model_ids(target)
@@ -165,7 +177,7 @@ def main() -> int:
 
     try:
         target = openrouter_target()
-        model = resolve_harness_model(args.model, target=target)
+        model = resolve_harness_model(args.model, target=target, profile=args.profile)
     except Exception as exc:
         print(f"[codex-os] {exc}", file=sys.stderr)
         return 1

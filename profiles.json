@@ -1,0 +1,35 @@
+{
+  "$comment": "Named model profiles for every launcher. Pick one with --profile NAME. 'openrouter' is the OpenRouter model ID; 'opencode_go' is the OpenCode Go model ID (used by opencode --go and pi --go). Confirm Go IDs with /models in OpenCode if one is renamed.",
+  "default": "flash",
+  "profiles": {
+    "kimi": {
+      "openrouter": "moonshotai/kimi-k3.1-pro",
+      "opencode_go": "kimi-k3.1-pro",
+      "note": "Hard tasks and planning. Strongest open model on most coding tables (Dec 2026). Reasoning tokens bill as output."
+    },
+    "flash": {
+      "openrouter": "deepseek/deepseek-v4.1-flash",
+      "opencode_go": "deepseek-v4.1-flash",
+      "note": "Default workhorse. Cheap and strong. OpenCode Go needs the workspace region set to Global."
+    },
+    "m4": {
+      "openrouter": "minimax/minimax-m4",
+      "opencode_go": "minimax-m4",
+      "note": "Cheap challenger released Dec 3, 2026. Worth a bake-off against flash."
+    },
+    "glm": {
+      "openrouter": "z-ai/glm-5.4",
+      "opencode_go": "glm-5.4",
+      "note": "Second opinion. Released Dec 2, 2026, no verified leaderboard entry yet."
+    },
+    "qwen": {
+      "openrouter": "qwen/qwen4-max",
+      "opencode_go": "qwen4-max",
+      "note": "Large-repo reads, 1M context."
+    },
+    "free": {
+      "openrouter": "openai/gpt-oss-120b:free",
+      "note": "The old default. Rate-limited free tier; fine for smoke tests, not for judging a harness."
+    }
+  }
+}

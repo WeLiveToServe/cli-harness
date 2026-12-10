@@ -1,0 +1,16 @@
+{
+  "tasks": [
+    {
+      "id": "add-test",
+      "prompt": "Add one small unit test for an untested function in this repo, using the test framework the repo already uses. Do not change any other code.",
+      "check": "git diff --quiet HEAD -- . ':!tests' ':!test' && test -n \"$(git status --porcelain)\"",
+      "timeout": 900
+    },
+    {
+      "id": "readme-run-section",
+      "prompt": "Read the code and add a short 'How to run it' section to README.md that matches how the project actually starts.",
+      "check": "grep -qi 'how to run' README.md",
+      "timeout": 600
+    }
+  ]
+}
